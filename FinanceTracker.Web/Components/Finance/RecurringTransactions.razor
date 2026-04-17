@@ -1,0 +1,159 @@
+@using FinanceTracker.Web.Components.Common
+@page "/recurring-transactions"
+@inject FinanceApiClient ApiClient
+
+<PageTitle>Recurring Transactions</PageTitle>
+
+<div class="page-header">
+    <div>
+        <h1 class="h3 mb-0">Recurring transactions</h1>
+        <div class="text-muted">Manage server-generated recurring finance events and monitor their next occurrence.</div>
+    </div>
+</div>
+
+@if (IsLoading)
+{
+    <LoadingPanel Message="Loading recurring transactions..." />
+}
+else
+{
+    @if (!string.IsNullOrWhiteSpace(ErrorMessage))
+    {
+        <ErrorPanel Message="@ErrorMessage" />
+    }
+
+    <div class="grid-two">
+        <div class="panel">
+            <h2 class="h5">Recurring editor</h2>
+            <EditForm Model="@Model" OnValidSubmit="SaveAsync">
+                <DataAnnotationsValidator />
+                <ValidationSummary />
+                <div class="mb-2"><label class="form-label">Title</label><InputText class="form-control" @bind-Value="Model.Title" /></div>
+                <div class="mb-2"><label class="form-label">Account</label><InputSelect class="form-select" @bind-Value="Model.AccountId">@foreach (var item in Accounts){<option value="@item.Id">@item.Name</option>}</InputSelect></div>
+                <div class="mb-2"><label class="form-label">Category</label><InputSelect class="form-select" @bind-Value="Model.CategoryId"><option value="">None</option>@foreach (var item in Categories){<option value="@item.Id">@item.Name</option>}</InputSelect></div>
+                <div class="mb-2"><label class="form-label">Type</label><InputSelect class="form-select" @bind-Value="Model.Type">@foreach (var option in LookupData.TransactionTypes){<option value="@option.Value">@option.Label</option>}</InputSelect></div>
+                @if (Model.Type == 3)
+                {
+                    <div class="mb-2"><label class="form-label">Transfer account</label><InputSelect class="form-select" @bind-Value="Model.TransferAccountId"><option value="">Choose account</option>@foreach (var item in Accounts.Where(x => x.Id != Model.AccountId)){<option value="@item.Id">@item.Name</option>}</InputSelect></div>
+                }
+                <div class="mb-2"><label class="form-label">Amount</label><InputNumber class="form-control" @bind-Value="Model.Amount" /></div>
+                <div class="mb-2"><label class="form-label">Currency</label><InputText class="form-control text-uppercase" @bind-Value="Model.CurrencyCode" /></div>
+                <div class="mb-2"><label class="form-label">Interval</label><InputSelect class="form-select" @bind-Value="Model.Interval">@foreach (var option in LookupData.RecurringIntervals){<option value="@option.Value">@option.Label</option>}</InputSelect></div>
+                <div class="mb-2"><label class="form-label">Next occurrence (UTC)</label><InputDate class="form-control" @bind-Value="Model.NextOccurrenceUtc" /></div>
+                <div class="form-check mb-3"><InputCheckbox class="form-check-input" @bind-Value="Model.IsActive" /><label class="form-check-label">Active</label></div>
+                <div class="section-actions">
+                    <button class="btn btn-dark" disabled="@IsSaving">@(IsSaving ? "Saving..." : "Save recurring item")</button>
+                    <button type="button" class="btn btn-outline-secondary" @onclick="Reset">Clear</button>
+                </div>
+            </EditForm>
+        </div>
+
+        <div class="panel">
+            <h2 class="h5">Recurring items</h2>
+            @if (Items.Count == 0)
+            {
+                <EmptyState Title="No recurring items yet" Message="Create recurring income, expense, or transfer templates here." />
+            }
+            else
+            {
+                <div class="table-wrap">
+                    <table class="table align-middle">
+                        <thead><tr><th>Title</th><th>Next run</th><th>Last generated</th><th>Status</th><th></th></tr></thead>
+                        <tbody>
+                        @foreach (var item in Items.OrderBy(x => x.NextOccurrenceUtc))
+                        {
+                            <tr>
+                                <td><div class="fw-semibold">@item.Title</div><div class="small text-muted">@LookupData.NameFor(LookupData.TransactionTypes, item.Type) · @LookupData.NameFor(LookupData.RecurringIntervals, item.Interval)</div></td>
+                                <td>@item.NextOccurrenceUtc.ToString("u")</td>
+                                <td>@(item.LastGeneratedAtUtc?.ToString("u") ?? "Never")</td>
+                                <td><span class="status-pill @(item.IsActive ? "success" : "warn")">@(item.IsActive ? "Active" : "Paused")</span></td>
+                                <td class="table-actions"><button class="btn btn-sm btn-outline-dark" @onclick="() => Edit(item)">Edit</button><button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteAsync(item.Id)">Delete</button></td>
+                            </tr>
+                        }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private IReadOnlyCollection<RecurringTransactionResponse> Items = [];
+    private IReadOnlyCollection<AccountResponse> Accounts = [];
+    private IReadOnlyCollection<CategoryResponse> Categories = [];
+    private RecurringTransactionEditModel Model = new();
+    private bool IsLoading = true;
+    private bool IsSaving;
+    private string? ErrorMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            Accounts = await ApiClient.GetAccountsAsync();
+            Categories = await ApiClient.GetCategoriesAsync();
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+
+        Reset();
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            Items = await ApiClient.GetRecurringTransactionsAsync();
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        IsSaving = true;
+        ErrorMessage = null;
+        try
+        {
+            await ApiClient.SaveRecurringTransactionAsync(Model);
+            Reset();
+            await LoadAsync();
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+        finally
+        {
+            IsSaving = false;
+        }
+    }
+
+    private void Edit(RecurringTransactionResponse item) => Model = new RecurringTransactionEditModel { Id = item.Id, Title = item.Title, AccountId = item.AccountId, CategoryId = item.CategoryId, TransferAccountId = item.TransferAccountId, Type = item.Type, Amount = item.Amount, CurrencyCode = item.CurrencyCode, Interval = item.Interval, NextOccurrenceUtc = item.NextOccurrenceUtc, IsActive = item.IsActive };
+
+    private async Task DeleteAsync(Guid id)
+    {
+        ErrorMessage = null;
+        try
+        {
+            await ApiClient.DeleteRecurringTransactionAsync(id);
+            await LoadAsync();
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+    }
+
+    private void Reset() => Model = new RecurringTransactionEditModel { AccountId = Accounts.FirstOrDefault()?.Id ?? Guid.Empty, CurrencyCode = "USD", NextOccurrenceUtc = DateTime.UtcNow.Date };
+}

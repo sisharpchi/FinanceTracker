@@ -1,0 +1,120 @@
+@using FinanceTracker.Web.Components.Common
+@page "/login"
+@inject FinanceApiClient ApiClient
+@inject AuthStateService AuthState
+@inject WorkspaceStateService WorkspaceState
+@inject NavigationManager NavigationManager
+
+<PageTitle>Login</PageTitle>
+
+<div class="auth-shell">
+    <div class="auth-layout">
+        <section class="auth-hero">
+            <div class="auth-badge">Finance Tracker</div>
+            <h1>Run your workspace finances from one place.</h1>
+            <p>
+                Track accounts, transactions, budgets, savings goals, imports, and reporting with one focused admin workspace.
+            </p>
+
+            <div class="auth-feature-list">
+                <div class="auth-feature">
+                    <strong>Workspace aware</strong>
+                    <span>Switch contexts without losing tenant isolation.</span>
+                </div>
+                <div class="auth-feature">
+                    <strong>Operational reporting</strong>
+                    <span>See monthly totals, category breakdowns, and budget progress fast.</span>
+                </div>
+                <div class="auth-feature">
+                    <strong>Built for daily use</strong>
+                    <span>Quick transaction entry and admin flows designed for desktop work.</span>
+                </div>
+            </div>
+        </section>
+
+        <section class="auth-card">
+            <div class="auth-title mb-3">
+                <div>
+                    <div class="auth-eyebrow">Welcome back</div>
+                    <h1 class="h3 mb-1">Sign in</h1>
+                    <p class="text-muted mb-0">Use your finance tracker credentials to access workspaces and reports.</p>
+                </div>
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(ErrorMessage))
+            {
+                <ErrorPanel Message="@ErrorMessage" Class="mb-3" />
+            }
+
+            <EditForm Model="@Model" OnValidSubmit="HandleLoginAsync">
+                <DataAnnotationsValidator />
+                <ValidationSummary />
+
+                <div class="auth-form-field">
+                    <label class="form-label">Email</label>
+                    <InputText class="form-control form-control-lg" @bind-Value="Model.Email" placeholder="you@company.com" />
+                </div>
+
+                <div class="auth-form-field">
+                    <label class="form-label">Password</label>
+                    <InputText class="form-control form-control-lg" type="password" @bind-Value="Model.Password" placeholder="Enter your password" />
+                </div>
+
+                <button class="btn btn-dark btn-lg w-100 auth-submit" disabled="@IsSubmitting">@(IsSubmitting ? "Signing in..." : "Login")</button>
+            </EditForm>
+
+            <div class="auth-footer">
+                <span class="text-muted">Need an account?</span>
+                <a href="/register">Create one</a>
+            </div>
+        </section>
+    </div>
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "returnUrl")]
+    public string? ReturnUrl { get; set; }
+
+    private readonly LoginFormModel Model = new();
+    private bool IsSubmitting;
+    private string? ErrorMessage;
+
+    protected override void OnInitialized()
+    {
+        if (AuthState.IsAuthenticated)
+        {
+            NavigationManager.NavigateTo("/");
+        }
+    }
+
+    private async Task HandleLoginAsync()
+    {
+        IsSubmitting = true;
+        ErrorMessage = null;
+
+        try
+        {
+            var auth = await ApiClient.LoginAsync(new LoginRequest(Model.Email, Model.Password, null));
+            await AuthState.SetSessionAsync(new SessionModel
+            {
+                AccessToken = auth.AccessToken,
+                RefreshToken = auth.RefreshToken,
+                ExpiresAtUtc = auth.ExpiresAtUtc,
+                ActiveWorkspaceId = auth.ActiveWorkspaceId,
+                Email = Model.Email
+            });
+
+            await WorkspaceState.LoadAsync(ApiClient);
+            var destination = auth.ActiveWorkspaceId.HasValue ? "/" : "/workspaces";
+            NavigationManager.NavigateTo(string.IsNullOrWhiteSpace(ReturnUrl) ? destination : ReturnUrl, true);
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+        finally
+        {
+            IsSubmitting = false;
+        }
+    }
+}

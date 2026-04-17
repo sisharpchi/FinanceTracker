@@ -1,0 +1,48 @@
+@inject AuthStateService AuthState
+
+@if (!AuthState.IsInitialized)
+{
+    <div class="app-loading">
+        <div class="spinner-border text-secondary" role="status"></div>
+        <span>Loading finance tracker...</span>
+    </div>
+}
+else
+{
+    <Router AppAssembly="typeof(Program).Assembly">
+        <Found Context="routeData">
+            @if (CanAccess(routeData.PageType))
+            {
+                <RouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)" />
+            }
+            else
+            {
+                <RedirectToLogin />
+            }
+            <FocusOnNavigate RouteData="routeData" Selector="h1" />
+        </Found>
+    </Router>
+}
+
+@code {
+    private static readonly HashSet<string> PublicPages =
+    [
+        "FinanceTracker.Web.Components.Auth.Login",
+        "FinanceTracker.Web.Components.Auth.Register",
+        "FinanceTracker.Web.Components.Pages.Error"
+    ];
+
+    private bool CanAccess(Type pageType)
+        => PublicPages.Contains(pageType.FullName ?? string.Empty) || AuthState.IsAuthenticated;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        await AuthState.InitializeAsync();
+        StateHasChanged();
+    }
+}

@@ -1,0 +1,133 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject AuthStateService AuthState
+@inject WorkspaceStateService WorkspaceState
+@inject FinanceApiClient ApiClient
+@inject NavigationManager NavigationManager
+@using FinanceTracker.Web.Components.Common
+
+<div class="app-shell">
+    @if (AuthState.IsAuthenticated)
+    {
+        <aside class="app-sidebar">
+            <NavMenu />
+        </aside>
+    }
+
+    <main class="app-main">
+        @if (AuthState.IsAuthenticated)
+        {
+            <header class="app-header">
+                <div>
+                    <strong>Finance Tracker</strong>
+                    <div class="text-muted small">@CurrentWorkspaceName</div>
+                </div>
+                <div class="header-actions">
+                    @if (WorkspaceState.Workspaces.Count > 0)
+                    {
+                        <select class="form-select form-select-sm workspace-select" value="@SelectedWorkspaceValue" @onchange="OnWorkspaceChanged">
+                            @foreach (var workspace in WorkspaceState.Workspaces)
+                            {
+                                <option value="@workspace.Id">@workspace.Name (@workspace.BaseCurrencyCode)</option>
+                            }
+                        </select>
+                    }
+                    <a class="btn btn-sm btn-dark" href="/transactions">Quick Add</a>
+                    <div class="header-user">
+                        <strong>@(AuthState.Session?.DisplayName ?? "Signed in")</strong>
+                        <span class="small text-muted">@AuthState.Session?.Email</span>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="LogoutAsync">Logout</button>
+                </div>
+            </header>
+        }
+
+        <article class="app-content">
+            @if (AuthState.IsAuthenticated && !WorkspaceState.ActiveWorkspaceId.HasValue && !NavigationManager.Uri.Contains("/workspaces", StringComparison.OrdinalIgnoreCase))
+            {
+                <EmptyState Title="Choose a workspace" Message="Select or create a workspace before using finance and reporting pages.">
+                    <a class="btn btn-dark" href="/workspaces">Open workspaces</a>
+                </EmptyState>
+            }
+            @Body
+        </article>
+    </main>
+</div>
+
+<ToastHost />
+
+@code {
+    protected override async Task OnInitializedAsync()
+    {
+        AuthState.Changed += HandleStateChanged;
+        WorkspaceState.Changed += HandleStateChanged;
+
+        if (AuthState.IsAuthenticated)
+        {
+            await EnsureWorkspaceStateAsync();
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && AuthState.IsAuthenticated)
+        {
+            await EnsureWorkspaceStateAsync();
+            if (!WorkspaceState.ActiveWorkspaceId.HasValue && !NavigationManager.Uri.Contains("/workspaces", StringComparison.OrdinalIgnoreCase))
+            {
+                NavigationManager.NavigateTo("/workspaces");
+            }
+        }
+    }
+
+    private string CurrentWorkspaceName
+        => WorkspaceState.Workspaces.FirstOrDefault(x => x.Id == WorkspaceState.ActiveWorkspaceId)?.Name ?? "No workspace selected";
+
+    private string SelectedWorkspaceValue => WorkspaceState.ActiveWorkspaceId?.ToString() ?? string.Empty;
+
+    private async Task EnsureWorkspaceStateAsync()
+    {
+        try
+        {
+            await WorkspaceState.LoadAsync(ApiClient);
+        }
+        catch
+        {
+        }
+    }
+
+    private async Task OnWorkspaceChanged(ChangeEventArgs args)
+    {
+        if (Guid.TryParse(args.Value?.ToString(), out var workspaceId))
+        {
+            await WorkspaceState.SwitchAsync(workspaceId, ApiClient);
+            NavigationManager.NavigateTo("/");
+        }
+    }
+
+    private async Task LogoutAsync()
+    {
+        var refreshToken = AuthState.Session?.RefreshToken;
+        if (!string.IsNullOrWhiteSpace(refreshToken))
+        {
+            try
+            {
+                await ApiClient.LogoutAsync(new LogoutRequest(refreshToken));
+            }
+            catch
+            {
+            }
+        }
+
+        await AuthState.ClearAsync();
+        NavigationManager.NavigateTo("/login", true);
+    }
+
+    private void HandleStateChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        AuthState.Changed -= HandleStateChanged;
+        WorkspaceState.Changed -= HandleStateChanged;
+    }
+}

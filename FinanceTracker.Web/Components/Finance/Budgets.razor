@@ -1,0 +1,157 @@
+@using FinanceTracker.Web.Components.Common
+@page "/budgets"
+@inject FinanceApiClient ApiClient
+
+<PageTitle>Budgets</PageTitle>
+
+<div class="page-header">
+    <div>
+        <h1 class="h3 mb-0">Budgets</h1>
+        <div class="text-muted">Set limits, link categories, and compare actual spending against budget targets.</div>
+    </div>
+</div>
+
+@if (IsLoading)
+{
+    <LoadingPanel Message="Loading budgets..." />
+}
+else
+{
+    @if (!string.IsNullOrWhiteSpace(ErrorMessage))
+    {
+        <ErrorPanel Message="@ErrorMessage" />
+    }
+
+    <div class="grid-two">
+        <div class="panel">
+            <h2 class="h5">Budget editor</h2>
+            <EditForm Model="@Model" OnValidSubmit="SaveAsync">
+                <DataAnnotationsValidator />
+                <ValidationSummary />
+                <div class="mb-2"><label class="form-label">Name</label><InputText class="form-control" @bind-Value="Model.Name" /></div>
+                <div class="mb-2"><label class="form-label">Category</label><InputSelect class="form-select" @bind-Value="Model.CategoryId"><option value="">All categories</option>@foreach (var item in Categories){<option value="@item.Id">@item.Name</option>}</InputSelect></div>
+                <div class="mb-2"><label class="form-label">Interval</label><InputSelect class="form-select" @bind-Value="Model.Interval">@foreach (var option in LookupData.BudgetIntervals){<option value="@option.Value">@option.Label</option>}</InputSelect></div>
+                <div class="mb-2"><label class="form-label">Limit</label><InputNumber class="form-control" @bind-Value="Model.LimitAmount" /></div>
+                <div class="mb-2"><label class="form-label">Currency</label><InputText class="form-control text-uppercase" @bind-Value="Model.CurrencyCode" /></div>
+                <div class="mb-2"><label class="form-label">Start date</label><InputDate class="form-control" @bind-Value="Model.StartDate" /></div>
+                <div class="form-check mb-3"><InputCheckbox class="form-check-input" @bind-Value="Model.IsActive" /><label class="form-check-label">Active</label></div>
+                <div class="section-actions">
+                    <button class="btn btn-dark" disabled="@IsSaving">@(IsSaving ? "Saving..." : "Save budget")</button>
+                    <button type="button" class="btn btn-outline-secondary" @onclick="Reset">Clear</button>
+                </div>
+            </EditForm>
+        </div>
+
+        <div class="panel">
+            <h2 class="h5">Budgets</h2>
+            @if (Items.Count == 0)
+            {
+                <EmptyState Title="No budgets configured" Message="Create a budget to monitor limit versus actual spending." />
+            }
+            else
+            {
+                <div class="section-stack">
+                    @foreach (var item in Items.OrderBy(x => x.Name))
+                    {
+                        var percent = item.LimitAmount <= 0 ? 0 : item.ActualAmount / item.LimitAmount * 100m;
+                        <div class="metric-card">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <div>
+                                    <div class="fw-semibold">@item.Name</div>
+                                    <div class="small text-muted">@LookupData.NameFor(LookupData.BudgetIntervals, item.Interval) starting @item.StartDate</div>
+                                </div>
+                                <span class="status-pill @(item.IsActive ? "success" : "warn")">@(item.IsActive ? "Active" : "Inactive")</span>
+                            </div>
+                            <ProgressBar Value="@percent" BarClass="@(percent > 100m ? "bg-danger" : "bg-dark")" />
+                            <div class="d-flex justify-content-between mt-2 small">
+                                <span>Actual: @($"{item.ActualAmount:N2} {item.CurrencyCode}")</span>
+                                <span>Limit: @($"{item.LimitAmount:N2} {item.CurrencyCode}")</span>
+                            </div>
+                            <div class="section-actions mt-3">
+                                <button class="btn btn-sm btn-outline-dark" @onclick="() => Edit(item)">Edit</button>
+                                <button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteAsync(item.Id)">Delete</button>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private IReadOnlyCollection<BudgetResponse> Items = [];
+    private IReadOnlyCollection<CategoryResponse> Categories = [];
+    private BudgetEditModel Model = new();
+    private bool IsLoading = true;
+    private bool IsSaving;
+    private string? ErrorMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            Categories = await ApiClient.GetCategoriesAsync();
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            Items = await ApiClient.GetBudgetsAsync();
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        IsSaving = true;
+        ErrorMessage = null;
+        try
+        {
+            await ApiClient.SaveBudgetAsync(Model);
+            Reset();
+            await LoadAsync();
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+        finally
+        {
+            IsSaving = false;
+        }
+    }
+
+    private void Edit(BudgetResponse item) => Model = new BudgetEditModel { Id = item.Id, Name = item.Name, CategoryId = item.CategoryId, Interval = item.Interval, LimitAmount = item.LimitAmount, CurrencyCode = item.CurrencyCode, StartDate = item.StartDate, IsActive = item.IsActive };
+
+    private async Task DeleteAsync(Guid id)
+    {
+        ErrorMessage = null;
+        try
+        {
+            await ApiClient.DeleteBudgetAsync(id);
+            await LoadAsync();
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+    }
+
+    private void Reset() => Model = new BudgetEditModel();
+}

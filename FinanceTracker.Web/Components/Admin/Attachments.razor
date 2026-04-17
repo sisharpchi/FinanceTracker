@@ -1,0 +1,177 @@
+@using FinanceTracker.Web.Components.Common
+@page "/attachments"
+@inject FinanceApiClient ApiClient
+
+<PageTitle>Attachments</PageTitle>
+
+<div class="page-header">
+    <div>
+        <h1 class="h3 mb-0">Attachments</h1>
+        <div class="text-muted">Create metadata records, generate upload links, and inspect attachment records by transaction.</div>
+    </div>
+</div>
+
+@if (IsLoading)
+{
+    <LoadingPanel Message="Loading attachments..." />
+}
+else
+{
+    @if (!string.IsNullOrWhiteSpace(ErrorMessage))
+    {
+        <ErrorPanel Message="@ErrorMessage" />
+    }
+
+    <div class="grid-two">
+        <div class="section-stack">
+            <div class="panel">
+                <h2 class="h5">Create attachment</h2>
+                <div class="text-muted small mb-3">This screen creates metadata and returns an upload link. It does not upload the file binary directly.</div>
+                <EditForm Model="@Model" OnValidSubmit="SaveAsync">
+                    <DataAnnotationsValidator />
+                    <ValidationSummary />
+                    <div class="mb-2"><label class="form-label">Transaction ID</label><InputText class="form-control" @bind-Value="TransactionIdText" /></div>
+                    <div class="mb-2"><label class="form-label">File name</label><InputText class="form-control" @bind-Value="Model.FileName" /></div>
+                    <div class="mb-2"><label class="form-label">Content type</label><InputText class="form-control" @bind-Value="Model.ContentType" /></div>
+                    <div class="mb-3"><label class="form-label">Size in bytes</label><InputNumber class="form-control" @bind-Value="Model.SizeInBytes" /></div>
+                    <button class="btn btn-dark" disabled="@IsSaving">@(IsSaving ? "Creating..." : "Create metadata")</button>
+                </EditForm>
+            </div>
+
+            @if (LastUpload is not null)
+            {
+                <div class="panel">
+                    <h2 class="h5">Generated upload link</h2>
+                    <div class="detail-grid">
+                        <div class="detail-item"><div class="muted-label">Attachment ID</div><div class="metric-value">@LastUpload.AttachmentId</div></div>
+                        <div class="detail-item"><div class="muted-label">Storage key</div><div class="metric-value">@LastUpload.StorageKey</div></div>
+                    </div>
+                    <div class="alert alert-secondary mt-3 mb-0">
+                        <div class="fw-semibold mb-1">Upload URL</div>
+                        <div style="word-break: break-all;">@LastUpload.UploadUrl</div>
+                    </div>
+                </div>
+            }
+        </div>
+
+        <div class="panel">
+            <div class="toolbar mb-3">
+                <div class="toolbar-field">
+                    <label class="form-label">Filter by transaction ID</label>
+                    <InputText class="form-control" @bind-Value="FilterTransactionIdText" />
+                </div>
+                <div class="section-actions">
+                    <button class="btn btn-outline-dark" @onclick="ApplyFilterAsync">Apply filter</button>
+                    <button class="btn btn-outline-secondary" @onclick="ClearFilterAsync">Clear</button>
+                </div>
+            </div>
+
+            @if (Items.Count == 0)
+            {
+                <EmptyState Title="No attachments found" Message="Create an attachment metadata record or change the current filter." />
+            }
+            else
+            {
+                <div class="table-wrap">
+                    <table class="table align-middle">
+                        <thead><tr><th>File</th><th>Type</th><th>Size</th><th>Storage Key</th><th></th></tr></thead>
+                        <tbody>
+                        @foreach (var item in Items.OrderBy(x => x.FileName))
+                        {
+                            <tr>
+                                <td>@item.FileName</td>
+                                <td>@item.ContentType</td>
+                                <td>@item.SizeInBytes</td>
+                                <td>@item.StorageKey</td>
+                                <td><button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteAsync(item.Id)">Delete</button></td>
+                            </tr>
+                        }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private readonly AttachmentCreateModel Model = new();
+    private IReadOnlyCollection<AttachmentResponse> Items = [];
+    private AttachmentUploadLinkResponse? LastUpload;
+    private string TransactionIdText = string.Empty;
+    private string FilterTransactionIdText = string.Empty;
+    private bool IsLoading = true;
+    private bool IsSaving;
+    private string? ErrorMessage;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            Items = await ApiClient.GetAttachmentsAsync(ParseGuid(FilterTransactionIdText));
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        IsSaving = true;
+        ErrorMessage = null;
+        try
+        {
+            Model.TransactionId = ParseGuid(TransactionIdText);
+            LastUpload = await ApiClient.CreateAttachmentAsync(Model);
+            TransactionIdText = string.Empty;
+            Model.FileName = string.Empty;
+            Model.ContentType = "application/octet-stream";
+            Model.SizeInBytes = 0;
+            await LoadAsync();
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+        finally
+        {
+            IsSaving = false;
+        }
+    }
+
+    private async Task DeleteAsync(Guid id)
+    {
+        try
+        {
+            await ApiClient.DeleteAttachmentAsync(id);
+            await LoadAsync();
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+    }
+
+    private async Task ApplyFilterAsync()
+    {
+        IsLoading = true;
+        await LoadAsync();
+    }
+
+    private async Task ClearFilterAsync()
+    {
+        FilterTransactionIdText = string.Empty;
+        IsLoading = true;
+        await LoadAsync();
+    }
+
+    private static Guid? ParseGuid(string? value)
+        => Guid.TryParse(value, out var guid) ? guid : null;
+}

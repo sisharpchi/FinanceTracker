@@ -1,0 +1,302 @@
+@using FinanceTracker.Web.Components.Common
+@page "/transactions"
+@inject FinanceApiClient ApiClient
+
+<PageTitle>Transactions</PageTitle>
+
+<div class="page-header">
+    <div>
+        <h1 class="h3 mb-0">Transactions</h1>
+        <div class="text-muted">Filter, review, and edit income, expense, transfer, and adjustment entries.</div>
+    </div>
+</div>
+
+@if (IsLoading)
+{
+    <LoadingPanel Message="Loading transactions and lookup data..." />
+}
+else
+{
+    @if (!string.IsNullOrWhiteSpace(ErrorMessage))
+    {
+        <ErrorPanel Message="@ErrorMessage" />
+    }
+
+    <div class="section-stack">
+        <div class="panel">
+            <div class="toolbar">
+                <div class="toolbar-field">
+                    <label class="form-label">Account</label>
+                    <InputSelect class="form-select" @bind-Value="Filter.AccountId">
+                        <option value="">All accounts</option>
+                        @foreach (var item in Accounts)
+                        {
+                            <option value="@item.Id">@item.Name</option>
+                        }
+                    </InputSelect>
+                </div>
+                <div class="toolbar-field">
+                    <label class="form-label">Category</label>
+                    <InputSelect class="form-select" @bind-Value="Filter.CategoryId">
+                        <option value="">All categories</option>
+                        @foreach (var item in Categories)
+                        {
+                            <option value="@item.Id">@item.Name</option>
+                        }
+                    </InputSelect>
+                </div>
+                <div class="toolbar-field">
+                    <label class="form-label">Type</label>
+                    <InputSelect class="form-select" @bind-Value="Filter.Type">
+                        <option value="">All types</option>
+                        @foreach (var option in LookupData.TransactionTypes)
+                        {
+                            <option value="@option.Value">@option.Label</option>
+                        }
+                    </InputSelect>
+                </div>
+                <div class="toolbar-field">
+                    <label class="form-label">From date</label>
+                    <InputDate class="form-control" @bind-Value="Filter.FromUtc" />
+                </div>
+                <div class="toolbar-field">
+                    <label class="form-label">To date</label>
+                    <InputDate class="form-control" @bind-Value="Filter.ToUtc" />
+                </div>
+                <div class="toolbar-field">
+                    <label class="form-label">Page size</label>
+                    <InputSelect class="form-select" @bind-Value="Filter.PageSize">
+                        <option value="10">10</option>
+                        <option value="25">25</option>
+                        <option value="50">50</option>
+                        <option value="100">100</option>
+                    </InputSelect>
+                </div>
+                <div class="section-actions">
+                    <button class="btn btn-outline-dark" @onclick="ApplyFiltersAsync">Apply filters</button>
+                    <button class="btn btn-outline-secondary" @onclick="ClearFiltersAsync">Clear</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="grid-two">
+            <div class="panel">
+                <h2 class="h5">Transaction editor</h2>
+                <EditForm Model="@Model" OnValidSubmit="SaveAsync">
+                    <DataAnnotationsValidator />
+                    <ValidationSummary />
+                    <div class="mb-2"><label class="form-label">Account</label><InputSelect class="form-select" @bind-Value="Model.AccountId">@foreach (var item in Accounts){<option value="@item.Id">@item.Name</option>}</InputSelect></div>
+                    <div class="mb-2"><label class="form-label">Category</label><InputSelect class="form-select" @bind-Value="Model.CategoryId"><option value="">None</option>@foreach (var item in Categories){<option value="@item.Id">@item.Name</option>}</InputSelect></div>
+                    <div class="mb-2"><label class="form-label">Type</label><InputSelect class="form-select" @bind-Value="Model.Type">@foreach (var option in LookupData.TransactionTypes){<option value="@option.Value">@option.Label</option>}</InputSelect></div>
+                    @if (Model.Type == 3)
+                    {
+                        <div class="mb-2"><label class="form-label">Transfer account</label><InputSelect class="form-select" @bind-Value="Model.TransferAccountId"><option value="">Choose account</option>@foreach (var item in Accounts.Where(x => x.Id != Model.AccountId)){<option value="@item.Id">@item.Name</option>}</InputSelect></div>
+                    }
+                    <div class="mb-2"><label class="form-label">Amount</label><InputNumber class="form-control" @bind-Value="Model.Amount" /></div>
+                    <div class="mb-2"><label class="form-label">Currency</label><InputText class="form-control text-uppercase" @bind-Value="Model.CurrencyCode" /></div>
+                    <div class="mb-2"><label class="form-label">Occurred at (UTC)</label><InputDate class="form-control" @bind-Value="Model.OccurredAtUtc" /></div>
+                    <div class="mb-2"><label class="form-label">Description</label><InputText class="form-control" @bind-Value="Model.Description" /></div>
+                    <div class="mb-3"><label class="form-label">Tags</label><InputText class="form-control" @bind-Value="Model.Tags" /></div>
+                    <div class="section-actions">
+                        <button class="btn btn-dark" disabled="@IsSaving">@(IsSaving ? "Saving..." : "Save transaction")</button>
+                        <button type="button" class="btn btn-outline-secondary" @onclick="Reset">Clear</button>
+                    </div>
+                </EditForm>
+            </div>
+
+            <div class="section-stack">
+                <div class="panel">
+                    <h2 class="h5">Transactions</h2>
+                    @if (Items.Items.Count == 0)
+                    {
+                        <EmptyState Title="No transactions found" Message="Change the current filters or create a new transaction." />
+                    }
+                    else
+                    {
+                        <div class="table-wrap">
+                            <table class="table align-middle">
+                                <thead><tr><th>Date</th><th>Description</th><th>Amount</th><th>Type</th><th></th></tr></thead>
+                                <tbody>
+                                @foreach (var item in Items.Items)
+                                {
+                                    <tr>
+                                        <td>@item.OccurredAtUtc.ToString("u")</td>
+                                        <td>@item.Description</td>
+                                        <td>@($"{item.Amount:N2} {item.CurrencyCode}")</td>
+                                        <td>@LookupData.NameFor(LookupData.TransactionTypes, item.Type)</td>
+                                        <td class="table-actions">
+                                            <button class="btn btn-sm btn-outline-dark" @onclick="() => SelectAsync(item.Id)">Details</button>
+                                            <button class="btn btn-sm btn-outline-secondary" @onclick="() => Edit(item)">Edit</button>
+                                            <button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteAsync(item.Id)">Delete</button>
+                                        </td>
+                                    </tr>
+                                }
+                                </tbody>
+                            </table>
+                        </div>
+
+                        <div class="d-flex justify-content-between align-items-center mt-3">
+                            <div class="small text-muted">Page @Items.Page · @Items.TotalCount total transactions</div>
+                            <div class="section-actions">
+                                <button class="btn btn-sm btn-outline-secondary" disabled="@(Filter.Page <= 1)" @onclick="PreviousPageAsync">Previous</button>
+                                <button class="btn btn-sm btn-outline-secondary" disabled="@((Items.Page * Items.PageSize) >= Items.TotalCount)" @onclick="NextPageAsync">Next</button>
+                            </div>
+                        </div>
+                    }
+                </div>
+
+                @if (SelectedTransaction is not null)
+                {
+                    <div class="panel">
+                        <h2 class="h5">Selected transaction detail</h2>
+                        <div class="detail-grid">
+                            <div class="detail-item"><div class="muted-label">Description</div><div class="metric-value">@SelectedTransaction.Description</div></div>
+                            <div class="detail-item"><div class="muted-label">Type</div><div class="metric-value">@LookupData.NameFor(LookupData.TransactionTypes, SelectedTransaction.Type)</div></div>
+                            <div class="detail-item"><div class="muted-label">Original amount</div><div class="metric-value">@($"{SelectedTransaction.Amount:N2} {SelectedTransaction.CurrencyCode}")</div></div>
+                            <div class="detail-item"><div class="muted-label">Base amount</div><div class="metric-value">@($"{SelectedTransaction.BaseAmount:N2} {SelectedTransaction.BaseCurrencyCode}")</div></div>
+                            <div class="detail-item"><div class="muted-label">Occurred</div><div class="metric-value">@SelectedTransaction.OccurredAtUtc.ToString("u")</div></div>
+                            <div class="detail-item"><div class="muted-label">Applied rate</div><div class="metric-value">@SelectedTransaction.AppliedRate</div></div>
+                            <div class="detail-item"><div class="muted-label">Tags</div><div class="metric-value">@(SelectedTransaction.Tags ?? "-")</div></div>
+                            <div class="detail-item"><div class="muted-label">Transfer account</div><div class="metric-value">@(SelectedTransaction.TransferAccountId?.ToString() ?? "-")</div></div>
+                        </div>
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private PagedResult<TransactionResponse> Items = new([], 1, 25, 0);
+    private IReadOnlyCollection<AccountResponse> Accounts = [];
+    private IReadOnlyCollection<CategoryResponse> Categories = [];
+    private TransactionEditModel Model = new();
+    private TransactionFilterModel Filter = new();
+    private TransactionResponse? SelectedTransaction;
+    private bool IsLoading = true;
+    private bool IsSaving;
+    private string? ErrorMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            Accounts = await ApiClient.GetAccountsAsync();
+            Categories = await ApiClient.GetCategoriesAsync();
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+
+        Reset();
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            Items = await ApiClient.GetTransactionsAsync(Filter);
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        IsSaving = true;
+        ErrorMessage = null;
+        try
+        {
+            await ApiClient.SaveTransactionAsync(Model);
+            Reset();
+            await LoadAsync();
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+        finally
+        {
+            IsSaving = false;
+        }
+    }
+
+    private void Edit(TransactionResponse item) => Model = new TransactionEditModel { Id = item.Id, AccountId = item.AccountId, CategoryId = item.CategoryId, TransferAccountId = item.TransferAccountId, Type = item.Type, Amount = item.Amount, CurrencyCode = item.CurrencyCode, OccurredAtUtc = item.OccurredAtUtc, Description = item.Description, Tags = item.Tags };
+
+    private async Task SelectAsync(Guid id)
+    {
+        try
+        {
+            SelectedTransaction = await ApiClient.GetTransactionAsync(id);
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+    }
+
+    private async Task DeleteAsync(Guid id)
+    {
+        try
+        {
+            await ApiClient.DeleteTransactionAsync(id);
+            if (SelectedTransaction?.Id == id)
+            {
+                SelectedTransaction = null;
+            }
+            await LoadAsync();
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+    }
+
+    private async Task ApplyFiltersAsync()
+    {
+        Filter.Page = 1;
+        IsLoading = true;
+        await LoadAsync();
+    }
+
+    private async Task ClearFiltersAsync()
+    {
+        Filter = new TransactionFilterModel();
+        IsLoading = true;
+        await LoadAsync();
+    }
+
+    private async Task PreviousPageAsync()
+    {
+        if (Filter.Page <= 1)
+        {
+            return;
+        }
+
+        Filter.Page--;
+        IsLoading = true;
+        await LoadAsync();
+    }
+
+    private async Task NextPageAsync()
+    {
+        if ((Items.Page * Items.PageSize) >= Items.TotalCount)
+        {
+            return;
+        }
+
+        Filter.Page++;
+        IsLoading = true;
+        await LoadAsync();
+    }
+
+    private void Reset() => Model = new TransactionEditModel { AccountId = Accounts.FirstOrDefault()?.Id ?? Guid.Empty, CurrencyCode = "USD", OccurredAtUtc = DateTime.UtcNow, Type = 2 };
+}

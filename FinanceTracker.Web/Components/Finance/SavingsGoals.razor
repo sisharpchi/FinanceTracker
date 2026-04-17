@@ -1,0 +1,141 @@
+@using FinanceTracker.Web.Components.Common
+@page "/savings-goals"
+@inject FinanceApiClient ApiClient
+
+<PageTitle>Savings Goals</PageTitle>
+
+<div class="page-header">
+    <div>
+        <h1 class="h3 mb-0">Savings goals</h1>
+        <div class="text-muted">Track progress toward target balances and completion dates.</div>
+    </div>
+</div>
+
+@if (IsLoading)
+{
+    <LoadingPanel Message="Loading savings goals..." />
+}
+else
+{
+    @if (!string.IsNullOrWhiteSpace(ErrorMessage))
+    {
+        <ErrorPanel Message="@ErrorMessage" />
+    }
+
+    <div class="grid-two">
+        <div class="panel">
+            <h2 class="h5">Savings goal editor</h2>
+            <EditForm Model="@Model" OnValidSubmit="SaveAsync">
+                <DataAnnotationsValidator />
+                <ValidationSummary />
+                <div class="mb-2"><label class="form-label">Name</label><InputText class="form-control" @bind-Value="Model.Name" /></div>
+                <div class="mb-2"><label class="form-label">Target amount</label><InputNumber class="form-control" @bind-Value="Model.TargetAmount" /></div>
+                <div class="mb-2"><label class="form-label">Current amount</label><InputNumber class="form-control" @bind-Value="Model.CurrentAmount" /></div>
+                <div class="mb-2"><label class="form-label">Currency</label><InputText class="form-control text-uppercase" @bind-Value="Model.CurrencyCode" /></div>
+                <div class="mb-2"><label class="form-label">Target date</label><InputDate class="form-control" @bind-Value="Model.TargetDate" /></div>
+                <div class="form-check mb-3"><InputCheckbox class="form-check-input" @bind-Value="Model.IsCompleted" /><label class="form-check-label">Completed</label></div>
+                <div class="section-actions">
+                    <button class="btn btn-dark" disabled="@IsSaving">@(IsSaving ? "Saving..." : "Save goal")</button>
+                    <button type="button" class="btn btn-outline-secondary" @onclick="Reset">Clear</button>
+                </div>
+            </EditForm>
+        </div>
+
+        <div class="panel">
+            <h2 class="h5">Goals</h2>
+            @if (Items.Count == 0)
+            {
+                <EmptyState Title="No savings goals yet" Message="Create goals to monitor progress against a target amount." />
+            }
+            else
+            {
+                <div class="section-stack">
+                    @foreach (var item in Items.OrderBy(x => x.Name))
+                    {
+                        <div class="metric-card">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <strong>@item.Name</strong>
+                                <span class="status-pill @(item.IsCompleted ? "success" : "warn")">@(item.IsCompleted ? "Completed" : "In progress")</span>
+                            </div>
+                            <ProgressBar Value="@item.ProgressPercentage" BarClass="@(item.IsCompleted ? "bg-success" : "bg-dark")" />
+                            <div class="detail-grid mt-3">
+                                <div class="detail-item"><div class="muted-label">Current</div><div class="metric-value">@($"{item.CurrentAmount:N2} {item.CurrencyCode}")</div></div>
+                                <div class="detail-item"><div class="muted-label">Target</div><div class="metric-value">@($"{item.TargetAmount:N2} {item.CurrencyCode}")</div></div>
+                                <div class="detail-item"><div class="muted-label">Progress</div><div class="metric-value">@($"{item.ProgressPercentage:0.##}%")</div></div>
+                                <div class="detail-item"><div class="muted-label">Target Date</div><div class="metric-value">@(item.TargetDate?.ToString() ?? "Not set")</div></div>
+                            </div>
+                            <div class="section-actions mt-3">
+                                <button class="btn btn-sm btn-outline-dark" @onclick="() => Edit(item)">Edit</button>
+                                <button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteAsync(item.Id)">Delete</button>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private IReadOnlyCollection<SavingsGoalResponse> Items = [];
+    private SavingsGoalEditModel Model = new();
+    private bool IsLoading = true;
+    private bool IsSaving;
+    private string? ErrorMessage;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            Items = await ApiClient.GetSavingsGoalsAsync();
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        IsSaving = true;
+        ErrorMessage = null;
+        try
+        {
+            await ApiClient.SaveSavingsGoalAsync(Model);
+            Reset();
+            await LoadAsync();
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+        finally
+        {
+            IsSaving = false;
+        }
+    }
+
+    private void Edit(SavingsGoalResponse item) => Model = new SavingsGoalEditModel { Id = item.Id, Name = item.Name, TargetAmount = item.TargetAmount, CurrentAmount = item.CurrentAmount, CurrencyCode = item.CurrencyCode, TargetDate = item.TargetDate, IsCompleted = item.IsCompleted };
+
+    private async Task DeleteAsync(Guid id)
+    {
+        ErrorMessage = null;
+        try
+        {
+            await ApiClient.DeleteSavingsGoalAsync(id);
+            await LoadAsync();
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+    }
+
+    private void Reset() => Model = new SavingsGoalEditModel();
+}

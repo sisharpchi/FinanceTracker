@@ -1,0 +1,10 @@
+<div class="progress finance-progress" role="progressbar" aria-valuenow="@Value" aria-valuemin="0" aria-valuemax="100">
+    <div class="progress-bar @BarClass" style="@($"width:{Math.Clamp(Value, 0, 100):0.##}%")">
+        @($"{Math.Clamp(Value, 0, 100):0.#}%")
+    </div>
+</div>
+
+@code {
+    [Parameter] public decimal Value { get; set; }
+    [Parameter] public string BarClass { get; set; } = "bg-dark";
+}

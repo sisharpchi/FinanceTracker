@@ -1,0 +1,110 @@
+@using FinanceTracker.Web.Components.Common
+@page "/exchange-rates"
+@inject FinanceApiClient ApiClient
+
+<PageTitle>Exchange Rates</PageTitle>
+
+<div class="page-header">
+    <div>
+        <h1 class="h3 mb-0">Exchange rates</h1>
+        <div class="text-muted">Manage workspace FX rates used for normalized reporting and conversions.</div>
+    </div>
+</div>
+
+@if (IsLoading)
+{
+    <LoadingPanel Message="Loading exchange rates..." />
+}
+else
+{
+    @if (!string.IsNullOrWhiteSpace(ErrorMessage))
+    {
+        <ErrorPanel Message="@ErrorMessage" />
+    }
+
+    <div class="grid-two">
+        <div class="panel">
+            <h2 class="h5">Add rate</h2>
+            <EditForm Model="@Model" OnValidSubmit="SaveAsync">
+                <DataAnnotationsValidator />
+                <ValidationSummary />
+                <div class="mb-2"><label class="form-label">Source currency</label><InputText class="form-control text-uppercase" @bind-Value="Model.SourceCurrencyCode" /></div>
+                <div class="mb-2"><label class="form-label">Target currency</label><InputText class="form-control text-uppercase" @bind-Value="Model.TargetCurrencyCode" /></div>
+                <div class="mb-2"><label class="form-label">Rate</label><InputNumber class="form-control" @bind-Value="Model.Rate" /></div>
+                <div class="mb-3"><label class="form-label">Effective date</label><InputDate class="form-control" @bind-Value="Model.EffectiveDate" /></div>
+                <button class="btn btn-dark" disabled="@IsSaving">@(IsSaving ? "Saving..." : "Save rate")</button>
+            </EditForm>
+        </div>
+
+        <div class="panel">
+            <h2 class="h5">Existing rates</h2>
+            @if (Items.Count == 0)
+            {
+                <EmptyState Title="No rates yet" Message="Add exchange rates to support multi-currency normalization." />
+            }
+            else
+            {
+                <div class="table-wrap">
+                    <table class="table align-middle">
+                        <thead><tr><th>Pair</th><th>Rate</th><th>Effective date</th></tr></thead>
+                        <tbody>
+                        @foreach (var item in Items.OrderByDescending(x => x.EffectiveDate).ThenBy(x => x.SourceCurrencyCode).ThenBy(x => x.TargetCurrencyCode))
+                        {
+                            <tr><td>@item.SourceCurrencyCode/@item.TargetCurrencyCode</td><td>@item.Rate</td><td>@item.EffectiveDate</td></tr>
+                        }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private readonly ExchangeRateEditModel Model = new();
+    private IReadOnlyCollection<ExchangeRateResponse> Items = [];
+    private bool IsLoading = true;
+    private bool IsSaving;
+    private string? ErrorMessage;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            Items = await ApiClient.GetExchangeRatesAsync();
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        IsSaving = true;
+        ErrorMessage = null;
+        try
+        {
+            await ApiClient.CreateExchangeRateAsync(Model);
+            Model.SourceCurrencyCode = "USD";
+            Model.TargetCurrencyCode = "USD";
+            Model.Rate = 1m;
+            Model.EffectiveDate = DateOnly.FromDateTime(DateTime.UtcNow);
+            await LoadAsync();
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+        finally
+        {
+            IsSaving = false;
+        }
+    }
+}

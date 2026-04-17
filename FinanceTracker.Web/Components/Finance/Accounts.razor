@@ -1,0 +1,135 @@
+@using FinanceTracker.Web.Components.Common
+@page "/accounts"
+@inject FinanceApiClient ApiClient
+
+<PageTitle>Accounts</PageTitle>
+
+<div class="page-header">
+    <div>
+        <h1 class="h3 mb-0">Accounts</h1>
+        <div class="text-muted">Manage the workspace account catalog, opening balances, and archive status.</div>
+    </div>
+</div>
+
+@if (IsLoading)
+{
+    <LoadingPanel Message="Loading accounts..." />
+}
+else
+{
+    @if (!string.IsNullOrWhiteSpace(ErrorMessage))
+    {
+        <ErrorPanel Message="@ErrorMessage" />
+    }
+
+    <div class="grid-two">
+        <div class="panel">
+            <h2 class="h5">Account editor</h2>
+            <EditForm Model="@Model" OnValidSubmit="SaveAsync">
+                <DataAnnotationsValidator />
+                <ValidationSummary />
+                <div class="mb-2"><label class="form-label">Name</label><InputText class="form-control" @bind-Value="Model.Name" /></div>
+                <div class="mb-2"><label class="form-label">Currency</label><InputText class="form-control text-uppercase" @bind-Value="Model.CurrencyCode" /></div>
+                <div class="mb-2"><label class="form-label">Type</label><InputSelect class="form-select" @bind-Value="Model.Type">@foreach (var option in LookupData.AccountTypes){<option value="@option.Value">@option.Label</option>}</InputSelect></div>
+                <div class="mb-3"><label class="form-label">Opening balance</label><InputNumber class="form-control" @bind-Value="Model.OpeningBalance" /></div>
+                <div class="form-check mb-3"><InputCheckbox class="form-check-input" @bind-Value="Model.IsArchived" /><label class="form-check-label">Archived</label></div>
+                <div class="section-actions">
+                    <button class="btn btn-dark" disabled="@IsSaving">@(IsSaving ? "Saving..." : "Save account")</button>
+                    <button type="button" class="btn btn-outline-secondary" @onclick="Reset">Clear</button>
+                </div>
+            </EditForm>
+        </div>
+
+        <div class="panel">
+            <h2 class="h5">Accounts</h2>
+            @if (Items.Count == 0)
+            {
+                <EmptyState Title="No accounts yet" Message="Create your first account to begin recording transactions." />
+            }
+            else
+            {
+                <div class="table-wrap">
+                    <table class="table align-middle">
+                        <thead><tr><th>Name</th><th>Balance</th><th>Type</th><th>Status</th><th></th></tr></thead>
+                        <tbody>
+                        @foreach (var item in Items.OrderBy(x => x.Name))
+                        {
+                            <tr>
+                                <td>@item.Name</td>
+                                <td>@($"{item.CurrentBalance:N2} {item.CurrencyCode}")</td>
+                                <td>@LookupData.NameFor(LookupData.AccountTypes, item.Type)</td>
+                                <td><span class="status-pill @(item.IsArchived ? "warn" : "success")">@(item.IsArchived ? "Archived" : "Active")</span></td>
+                                <td class="table-actions"><button class="btn btn-sm btn-outline-dark" @onclick="() => Edit(item)">Edit</button><button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteAsync(item.Id)">Delete</button></td>
+                            </tr>
+                        }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private IReadOnlyCollection<AccountResponse> Items = [];
+    private AccountEditModel Model = new();
+    private bool IsLoading = true;
+    private bool IsSaving;
+    private string? ErrorMessage;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            Items = await ApiClient.GetAccountsAsync();
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        IsSaving = true;
+        ErrorMessage = null;
+        try
+        {
+            await ApiClient.SaveAccountAsync(Model);
+            Reset();
+            await LoadAsync();
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+        finally
+        {
+            IsSaving = false;
+        }
+    }
+
+    private void Edit(AccountResponse item) => Model = new AccountEditModel { Id = item.Id, Name = item.Name, CurrencyCode = item.CurrencyCode, Type = item.Type, OpeningBalance = item.OpeningBalance, IsArchived = item.IsArchived };
+
+    private async Task DeleteAsync(Guid id)
+    {
+        ErrorMessage = null;
+        try
+        {
+            await ApiClient.DeleteAccountAsync(id);
+            await LoadAsync();
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+    }
+
+    private void Reset() => Model = new AccountEditModel();
+}

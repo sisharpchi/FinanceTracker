@@ -1,0 +1,248 @@
+@using FinanceTracker.Web.Components.Common
+@page "/"
+@inject FinanceApiClient ApiClient
+@inject AuthStateService AuthState
+
+<PageTitle>Dashboard</PageTitle>
+
+<div class="page-header">
+    <div>
+        <h1 class="h3 mb-0">Dashboard</h1>
+        <div class="text-muted">Overview of finance activity, planning, and account position for the active workspace.</div>
+    </div>
+</div>
+
+@if (!AuthState.Session?.ActiveWorkspaceId.HasValue ?? true)
+{
+    <EmptyState Title="Choose a workspace first" Message="Select a workspace to load dashboard and reporting data." />
+}
+else if (IsLoading)
+{
+    <LoadingPanel Message="Loading dashboard and reporting..." />
+}
+else
+{
+    <div class="grid-four">
+        <StatsCard Label="Income" Value="@FormatMoney(Dashboard?.TotalIncome ?? 0m)" />
+        <StatsCard Label="Expenses" Value="@FormatMoney(Dashboard?.TotalExpenses ?? 0m)" />
+        <StatsCard Label="Net" Value="@FormatMoney(Dashboard?.NetAmount ?? 0m)" />
+        <StatsCard Label="Budget Usage" Value="@($"{Dashboard?.BudgetUsage ?? 0m:0.##}%")" />
+    </div>
+
+    <div class="grid-two">
+        <div class="panel">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <div>
+                    <h2 class="h5 mb-1">Monthly income vs expenses</h2>
+                    <div class="text-muted small">Grouped using the normalized base currency values.</div>
+                </div>
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(MonthlySummaryError))
+            {
+                <ErrorPanel Message="@MonthlySummaryError" />
+            }
+            else if (MonthlySummary.Count == 0)
+            {
+                <EmptyState Title="No monthly activity" Message="Add transactions to populate the monthly summary." />
+            }
+            else
+            {
+                <div class="table-wrap">
+                    <table class="table table-sm align-middle">
+                        <thead>
+                            <tr>
+                                <th>Month</th>
+                                <th>Income</th>
+                                <th>Expenses</th>
+                                <th>Net</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                        @foreach (var item in MonthlySummary.OrderBy(x => x.Year).ThenBy(x => x.Month))
+                        {
+                            <tr>
+                                <td>@($"{item.Year}-{item.Month:00}")</td>
+                                <td class="text-success">@FormatMoney(item.Income)</td>
+                                <td class="text-danger">@FormatMoney(item.Expenses)</td>
+                                <td>@FormatMoney(item.Income - item.Expenses)</td>
+                            </tr>
+                        }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+
+        <div class="panel">
+            <h2 class="h5 mb-1">Category spending breakdown</h2>
+            <div class="text-muted small mb-3">Top categories ranked by normalized spend.</div>
+
+            @if (!string.IsNullOrWhiteSpace(CategoryBreakdownError))
+            {
+                <ErrorPanel Message="@CategoryBreakdownError" />
+            }
+            else if (CategoryBreakdown.Count == 0)
+            {
+                <EmptyState Title="No category spending yet" Message="Expense activity will appear here once categorized transactions exist." />
+            }
+            else
+            {
+                var maxCategory = CategoryBreakdown.Max(x => x.TotalAmount);
+                <div class="mini-bar-list">
+                    @foreach (var item in CategoryBreakdown.OrderByDescending(x => x.TotalAmount).Take(8))
+                    {
+                        var percent = maxCategory <= 0 ? 0 : item.TotalAmount / maxCategory * 100m;
+                        <div class="mini-bar-row">
+                            <div>@item.CategoryName</div>
+                            <div class="mini-bar-track">
+                                <div class="mini-bar-fill" style="@($"width:{percent:0.##}%")"></div>
+                            </div>
+                            <div class="fw-semibold">@FormatMoney(item.TotalAmount)</div>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+
+        <div class="panel">
+            <h2 class="h5 mb-1">Budget vs actual</h2>
+            <div class="text-muted small mb-3">Monitor whether current spending is inside budget limits.</div>
+
+            @if (!string.IsNullOrWhiteSpace(BudgetActualsError))
+            {
+                <ErrorPanel Message="@BudgetActualsError" />
+            }
+            else if (BudgetActuals.Count == 0)
+            {
+                <EmptyState Title="No budgets configured" Message="Create budgets to compare limits and actual spending." />
+            }
+            else
+            {
+                <div class="section-stack">
+                    @foreach (var item in BudgetActuals.OrderBy(x => x.BudgetName))
+                    {
+                        var percent = item.LimitAmount <= 0 ? 0 : item.ActualAmount / item.LimitAmount * 100m;
+                        <div class="metric-card">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <strong>@item.BudgetName</strong>
+                                <span class="small text-muted">@item.CurrencyCode</span>
+                            </div>
+                            <ProgressBar Value="@percent" BarClass="@(percent > 100m ? "bg-danger" : "bg-dark")" />
+                            <div class="d-flex justify-content-between mt-2 small">
+                                <span>Actual: @FormatMoney(item.ActualAmount, item.CurrencyCode)</span>
+                                <span>Limit: @FormatMoney(item.LimitAmount, item.CurrencyCode)</span>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+
+        <div class="panel">
+            <h2 class="h5 mb-1">Savings and account balances</h2>
+            <div class="text-muted small mb-3">Track saving progress and current balances across accounts.</div>
+
+            @if (!string.IsNullOrWhiteSpace(SavingsProgressError))
+            {
+                <ErrorPanel Message="@SavingsProgressError" Class="mb-3" />
+            }
+            else if (SavingsProgress.Count > 0)
+            {
+                <div class="section-stack mb-3">
+                    @foreach (var item in SavingsProgress.OrderBy(x => x.Name).Take(4))
+                    {
+                        <div>
+                            <div class="d-flex justify-content-between mb-1">
+                                <strong>@item.Name</strong>
+                                <span>@($"{item.ProgressPercentage:0.##}%")</span>
+                            </div>
+                            <ProgressBar Value="@item.ProgressPercentage" BarClass="@(item.IsCompleted ? "bg-success" : "bg-dark")" />
+                            <div class="small text-muted mt-1">@FormatMoney(item.CurrentAmount, item.CurrencyCode) of @FormatMoney(item.TargetAmount, item.CurrencyCode)</div>
+                        </div>
+                    }
+                </div>
+            }
+
+            @if (!string.IsNullOrWhiteSpace(AccountBalancesError))
+            {
+                <ErrorPanel Message="@AccountBalancesError" />
+            }
+            else if (AccountBalances.Count == 0)
+            {
+                <EmptyState Title="No accounts yet" Message="Create accounts to monitor balances here." />
+            }
+            else
+            {
+                <div class="table-wrap">
+                    <table class="table table-sm align-middle">
+                        <thead>
+                            <tr>
+                                <th>Account</th>
+                                <th>Balance</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                        @foreach (var item in AccountBalances.OrderBy(x => x.AccountName))
+                        {
+                            <tr>
+                                <td>@item.AccountName</td>
+                                <td>@FormatMoney(item.CurrentBalance, item.CurrencyCode)</td>
+                            </tr>
+                        }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private bool IsLoading = true;
+    private DashboardSummaryResponse? Dashboard;
+    private IReadOnlyCollection<MonthlySummaryItem> MonthlySummary = [];
+    private IReadOnlyCollection<CategoryBreakdownItem> CategoryBreakdown = [];
+    private IReadOnlyCollection<BudgetActualItem> BudgetActuals = [];
+    private IReadOnlyCollection<SavingsGoalResponse> SavingsProgress = [];
+    private IReadOnlyCollection<AccountBalanceItem> AccountBalances = [];
+    private string? MonthlySummaryError;
+    private string? CategoryBreakdownError;
+    private string? BudgetActualsError;
+    private string? SavingsProgressError;
+    private string? AccountBalancesError;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!AuthState.Session?.ActiveWorkspaceId.HasValue ?? true)
+        {
+            IsLoading = false;
+            return;
+        }
+
+        Dashboard = await TryLoadAsync(() => ApiClient.GetDashboardAsync(), static _ => { });
+        MonthlySummary = await TryLoadAsync(() => ApiClient.GetMonthlySummaryAsync(), error => MonthlySummaryError = error) ?? [];
+        CategoryBreakdown = await TryLoadAsync(() => ApiClient.GetCategoryBreakdownAsync(), error => CategoryBreakdownError = error) ?? [];
+        BudgetActuals = await TryLoadAsync(() => ApiClient.GetBudgetActualsAsync(), error => BudgetActualsError = error) ?? [];
+        SavingsProgress = await TryLoadAsync(() => ApiClient.GetSavingsProgressAsync(), error => SavingsProgressError = error) ?? [];
+        AccountBalances = await TryLoadAsync(() => ApiClient.GetAccountBalancesAsync(), error => AccountBalancesError = error) ?? [];
+
+        IsLoading = false;
+    }
+
+    private static string FormatMoney(decimal amount, string currencyCode = "USD")
+        => $"{amount:N2} {currencyCode}";
+
+    private async Task<T?> TryLoadAsync<T>(Func<Task<T>> operation, Action<string?> onError)
+    {
+        try
+        {
+            return await operation();
+        }
+        catch (ApiException exception)
+        {
+            onError(exception.Message);
+            return default;
+        }
+    }
+}

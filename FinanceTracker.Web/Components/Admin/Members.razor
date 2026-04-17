@@ -1,0 +1,156 @@
+@using FinanceTracker.Web.Components.Common
+@page "/members"
+@inject FinanceApiClient ApiClient
+@inject WorkspaceStateService WorkspaceState
+@inject AuthStateService AuthState
+
+<PageTitle>Members</PageTitle>
+
+<div class="page-header">
+    <div>
+        <h1 class="h3 mb-0">Workspace members</h1>
+        <div class="text-muted">Invite teammates and review access for the active workspace.</div>
+    </div>
+</div>
+
+@if (!WorkspaceState.ActiveWorkspaceId.HasValue)
+{
+    <EmptyState Title="Select a workspace" Message="Pick an active workspace before managing its members." />
+}
+else if (IsLoading)
+{
+    <LoadingPanel Message="Loading workspace members..." />
+}
+else
+{
+    @if (!string.IsNullOrWhiteSpace(ErrorMessage))
+    {
+        <ErrorPanel Message="@ErrorMessage" />
+    }
+
+    <div class="grid-two">
+        <div class="panel">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <div>
+                    <h2 class="h5 mb-1">Invite member</h2>
+                    <div class="text-muted small">Only owners and admins should use this screen to add collaborators.</div>
+                </div>
+                <span class="status-pill @(CanManageMembers ? "success" : "warn")">@(CanManageMembers ? "Can manage" : "Read only")</span>
+            </div>
+
+            @if (!CanManageMembers)
+            {
+                <EmptyState Title="Read-only access" Message="Your current workspace role does not permit inviting members." />
+            }
+            else
+            {
+                <EditForm Model="@InviteModel" OnValidSubmit="InviteAsync">
+                    <DataAnnotationsValidator />
+                    <ValidationSummary />
+                    <div class="mb-3"><label class="form-label">Email</label><InputText class="form-control" @bind-Value="InviteModel.Email" /></div>
+                    <div class="mb-3"><label class="form-label">Display name</label><InputText class="form-control" @bind-Value="InviteModel.DisplayName" /></div>
+                    <div class="mb-3">
+                        <label class="form-label">Role</label>
+                        <InputSelect class="form-select" @bind-Value="InviteModel.Role">
+                            @foreach (var option in LookupData.WorkspaceRoles)
+                            {
+                                <option value="@option.Value">@option.Label</option>
+                            }
+                        </InputSelect>
+                    </div>
+                    <button class="btn btn-dark" disabled="@IsSaving">@(IsSaving ? "Inviting..." : "Invite member")</button>
+                </EditForm>
+            }
+        </div>
+
+        <div class="panel">
+            <h2 class="h5 mb-3">Current members</h2>
+            @if (MembersList.Count == 0)
+            {
+                <EmptyState Title="No members found" Message="Workspace membership will appear here once loaded." />
+            }
+            else
+            {
+                <div class="table-wrap">
+                    <table class="table align-middle">
+                        <thead><tr><th>Name</th><th>Email</th><th>Role</th></tr></thead>
+                        <tbody>
+                        @foreach (var member in MembersList.OrderBy(x => x.DisplayName))
+                        {
+                            <tr>
+                                <td>@member.DisplayName</td>
+                                <td>@member.Email</td>
+                                <td><span class="status-pill">@LookupData.NameFor(LookupData.WorkspaceRoles, member.Role)</span></td>
+                            </tr>
+                        }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private readonly InviteMemberModel InviteModel = new();
+    private IReadOnlyCollection<WorkspaceMemberResponse> MembersList = [];
+    private bool IsLoading = true;
+    private bool IsSaving;
+    private string? ErrorMessage;
+
+    private bool CanManageMembers
+        => MembersList.FirstOrDefault(x => x.UserId == AuthState.Session?.UserId)?.Role is 1 or 2;
+
+    protected override async Task OnInitializedAsync()
+        => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        if (!WorkspaceState.ActiveWorkspaceId.HasValue)
+        {
+            IsLoading = false;
+            return;
+        }
+
+        try
+        {
+            MembersList = await ApiClient.GetWorkspaceMembersAsync(WorkspaceState.ActiveWorkspaceId.Value);
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    private async Task InviteAsync()
+    {
+        if (!WorkspaceState.ActiveWorkspaceId.HasValue || !CanManageMembers)
+        {
+            return;
+        }
+
+        IsSaving = true;
+        ErrorMessage = null;
+
+        try
+        {
+            await ApiClient.InviteMemberAsync(WorkspaceState.ActiveWorkspaceId.Value, new InviteWorkspaceMemberRequest(InviteModel.Email, InviteModel.DisplayName, InviteModel.Role));
+            InviteModel.Email = string.Empty;
+            InviteModel.DisplayName = string.Empty;
+            InviteModel.Role = 3;
+            await LoadAsync();
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+        finally
+        {
+            IsSaving = false;
+        }
+    }
+}

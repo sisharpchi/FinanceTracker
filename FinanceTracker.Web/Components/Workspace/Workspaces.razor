@@ -1,0 +1,138 @@
+@using FinanceTracker.Web.Components.Common
+@page "/workspaces"
+@inject FinanceApiClient ApiClient
+@inject WorkspaceStateService WorkspaceState
+@inject NavigationManager NavigationManager
+
+<PageTitle>Workspaces</PageTitle>
+
+<div class="page-header">
+    <div>
+        <h1 class="h3 mb-0">Workspaces</h1>
+        <div class="text-muted">Create, review, and switch the active finance workspace.</div>
+    </div>
+</div>
+
+@if (!string.IsNullOrWhiteSpace(ErrorMessage))
+{
+    <ErrorPanel Message="@ErrorMessage" />
+}
+
+<div class="grid-two">
+    <div class="panel">
+        <h2 class="h5">Create workspace</h2>
+        <div class="text-muted small mb-3">Every workspace keeps finance data isolated and defines a reporting base currency.</div>
+        <EditForm Model="@CreateModel" OnValidSubmit="CreateWorkspaceAsync">
+            <DataAnnotationsValidator />
+            <ValidationSummary />
+            <div class="mb-3">
+                <label class="form-label">Name</label>
+                <InputText class="form-control" @bind-Value="CreateModel.Name" />
+            </div>
+            <div class="mb-3">
+                <label class="form-label">Base currency</label>
+                <InputText class="form-control text-uppercase" @bind-Value="CreateModel.BaseCurrencyCode" />
+            </div>
+            <button class="btn btn-dark" disabled="@IsSaving">@(IsSaving ? "Creating..." : "Create workspace")</button>
+        </EditForm>
+    </div>
+
+    <div class="panel">
+        <div class="workspace-banner mb-3">
+            <div>
+                <h2 class="h5 mb-1">Available workspaces</h2>
+                <div class="text-muted small">Choose the active context for all finance and report API calls.</div>
+            </div>
+            <span class="status-pill">@($"{WorkspaceState.Workspaces.Count} total")</span>
+        </div>
+
+        @if (WorkspaceState.Workspaces.Count == 0)
+        {
+            <EmptyState Title="No workspaces yet" Message="Create your first workspace to unlock the rest of the app." />
+        }
+        else
+        {
+            <div class="table-wrap">
+                <table class="table align-middle">
+                    <thead>
+                        <tr>
+                            <th>Name</th>
+                            <th>Base Currency</th>
+                            <th>Members</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                    @foreach (var workspace in WorkspaceState.Workspaces.OrderBy(x => x.Name))
+                    {
+                        var isActive = WorkspaceState.ActiveWorkspaceId == workspace.Id;
+                        <tr>
+                            <td>
+                                <div class="fw-semibold">@workspace.Name</div>
+                                @if (isActive)
+                                {
+                                    <span class="status-pill success mt-1">Active workspace</span>
+                                }
+                            </td>
+                            <td>@workspace.BaseCurrencyCode</td>
+                            <td>@workspace.Members.Count</td>
+                            <td class="table-actions">
+                                <button class="btn btn-sm @(isActive ? "btn-secondary" : "btn-outline-dark")" disabled="@isActive" @onclick="() => SwitchAsync(workspace.Id)">
+                                    @(isActive ? "Using" : "Use workspace")
+                                </button>
+                            </td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private readonly CreateWorkspaceModel CreateModel = new();
+    private bool IsSaving;
+    private string? ErrorMessage;
+
+    protected override async Task OnInitializedAsync()
+        => await WorkspaceState.LoadAsync(ApiClient);
+
+    private async Task CreateWorkspaceAsync()
+    {
+        IsSaving = true;
+        ErrorMessage = null;
+
+        try
+        {
+            var created = await ApiClient.CreateWorkspaceAsync(new CreateWorkspaceRequest(CreateModel.Name, CreateModel.BaseCurrencyCode.ToUpperInvariant()));
+            CreateModel.Name = string.Empty;
+            CreateModel.BaseCurrencyCode = "USD";
+            await WorkspaceState.LoadAsync(ApiClient);
+            await SwitchAsync(created.Id);
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+        finally
+        {
+            IsSaving = false;
+        }
+    }
+
+    private async Task SwitchAsync(Guid workspaceId)
+    {
+        ErrorMessage = null;
+
+        try
+        {
+            await WorkspaceState.SwitchAsync(workspaceId, ApiClient);
+            NavigationManager.NavigateTo("/", true);
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+    }
+}

@@ -1,0 +1,158 @@
+@using FinanceTracker.Web.Components.Common
+@page "/imports"
+@inject FinanceApiClient ApiClient
+
+<PageTitle>Imports</PageTitle>
+
+<div class="page-header">
+    <div>
+        <h1 class="h3 mb-0">Imports</h1>
+        <div class="text-muted">Submit CSV imports, inspect processing results, and review import job details.</div>
+    </div>
+</div>
+
+@if (IsLoading)
+{
+    <LoadingPanel Message="Loading import jobs..." />
+}
+else
+{
+    @if (!string.IsNullOrWhiteSpace(ErrorMessage))
+    {
+        <ErrorPanel Message="@ErrorMessage" />
+    }
+
+    <div class="grid-two">
+        <div class="section-stack">
+            <div class="panel">
+                <h2 class="h5">Create import job</h2>
+                <div class="text-muted small mb-3">Expected CSV columns: <code>Date,Description,Amount,Type,Currency</code>.</div>
+                <EditForm Model="@Model" OnValidSubmit="SaveAsync">
+                    <DataAnnotationsValidator />
+                    <ValidationSummary />
+                    <div class="mb-2"><label class="form-label">File name</label><InputText class="form-control" @bind-Value="Model.FileName" /></div>
+                    <div class="mb-3"><label class="form-label">CSV content</label><InputTextArea class="form-control" rows="12" @bind-Value="Model.CsvContent" /></div>
+                    <button class="btn btn-dark" disabled="@IsSaving">@(IsSaving ? "Submitting..." : "Submit import")</button>
+                </EditForm>
+            </div>
+
+            @if (SelectedJob is not null)
+            {
+                <div class="panel">
+                    <h2 class="h5">Selected job detail</h2>
+                    <div class="detail-grid">
+                        <div class="detail-item"><div class="muted-label">File</div><div class="metric-value">@SelectedJob.FileName</div></div>
+                        <div class="detail-item"><div class="muted-label">Status</div><div class="metric-value">@SelectedJob.Status</div></div>
+                        <div class="detail-item"><div class="muted-label">Processed Rows</div><div class="metric-value">@SelectedJob.ProcessedRows</div></div>
+                        <div class="detail-item"><div class="muted-label">Imported Rows</div><div class="metric-value">@SelectedJob.ImportedRows</div></div>
+                        <div class="detail-item"><div class="muted-label">Started</div><div class="metric-value">@(SelectedJob.StartedAtUtc?.ToString("u") ?? "Not started")</div></div>
+                        <div class="detail-item"><div class="muted-label">Completed</div><div class="metric-value">@(SelectedJob.CompletedAtUtc?.ToString("u") ?? "Not completed")</div></div>
+                    </div>
+                    @if (!string.IsNullOrWhiteSpace(SelectedJob.ErrorMessage))
+                    {
+                        <div class="alert alert-warning mt-3 mb-0">@SelectedJob.ErrorMessage</div>
+                    }
+                </div>
+            }
+        </div>
+
+        <div class="panel">
+            <h2 class="h5">Jobs</h2>
+            @if (Items.Count == 0)
+            {
+                <EmptyState Title="No import jobs yet" Message="Submit a CSV payload to create the first import job." />
+            }
+            else
+            {
+                <div class="table-wrap">
+                    <table class="table align-middle">
+                        <thead><tr><th>File</th><th>Status</th><th>Processed</th><th>Imported</th><th></th></tr></thead>
+                        <tbody>
+                        @foreach (var item in Items.OrderByDescending(x => x.StartedAtUtc ?? DateTime.MinValue).ThenByDescending(x => x.CompletedAtUtc ?? DateTime.MinValue))
+                        {
+                            <tr>
+                                <td>
+                                    <div class="fw-semibold">@item.FileName</div>
+                                    <div class="small text-muted">@(item.ErrorMessage ?? "No error message")</div>
+                                </td>
+                                <td><span class="status-pill @StatusClass(item.Status)">@item.Status</span></td>
+                                <td>@item.ProcessedRows</td>
+                                <td>@item.ImportedRows</td>
+                                <td><button class="btn btn-sm btn-outline-dark" @onclick="() => SelectJobAsync(item.Id)">Details</button></td>
+                            </tr>
+                        }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private readonly ImportJobCreateModel Model = new();
+    private IReadOnlyCollection<ImportJobResponse> Items = [];
+    private ImportJobResponse? SelectedJob;
+    private bool IsLoading = true;
+    private bool IsSaving;
+    private string? ErrorMessage;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            Items = await ApiClient.GetImportJobsAsync();
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        IsSaving = true;
+        ErrorMessage = null;
+        try
+        {
+            var created = await ApiClient.CreateImportJobAsync(Model);
+            Model.FileName = "transactions.csv";
+            Model.CsvContent = "Date,Description,Amount,Type,Currency";
+            await LoadAsync();
+            await SelectJobAsync(created.Id);
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+        finally
+        {
+            IsSaving = false;
+        }
+    }
+
+    private async Task SelectJobAsync(Guid id)
+    {
+        try
+        {
+            SelectedJob = await ApiClient.GetImportJobAsync(id);
+        }
+        catch (ApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+    }
+
+    private static string StatusClass(string status)
+        => status.Contains("fail", StringComparison.OrdinalIgnoreCase)
+            ? "danger"
+            : status.Contains("complete", StringComparison.OrdinalIgnoreCase) || status.Contains("import", StringComparison.OrdinalIgnoreCase)
+                ? "success"
+                : "warn";
+}

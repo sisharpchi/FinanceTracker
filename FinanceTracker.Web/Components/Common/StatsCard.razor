@@ -1,0 +1,9 @@
+<div class="stats-card">
+    <div class="stats-label">@Label</div>
+    <div class="stats-value">@Value</div>
+</div>
+
+@code {
+    [Parameter] public string Label { get; set; } = string.Empty;
+    [Parameter] public string Value { get; set; } = string.Empty;
+}

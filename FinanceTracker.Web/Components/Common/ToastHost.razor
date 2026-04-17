@@ -1,0 +1,20 @@
+@implements IDisposable
+@inject ToastService ToastService
+
+<div class="toast-host">
+    @foreach (var message in ToastService.Messages.ToArray())
+    {
+        <div class="alert alert-@message.Level alert-dismissible fade show shadow-sm" role="alert">
+            @message.Message
+            <button type="button" class="btn-close" @onclick="() => ToastService.Remove(message.Id)"></button>
+        </div>
+    }
+</div>
+
+@code {
+    protected override void OnInitialized()
+        => ToastService.Changed += StateHasChanged;
+
+    public void Dispose()
+        => ToastService.Changed -= StateHasChanged;
+}
